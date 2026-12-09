@@ -21,8 +21,9 @@ function record(direction, data) {
       const message = JSON.parse(data);
       summary = ['type', 'event', 'cid', 'page', 'generation', 'request', 'reason']
         .filter(key => message[key] !== undefined)
-        .map(key => `${key}=${typeof message[key] === 'string' ? message[key].slice(0, 40) : message[key]}`)
+        .map(key => `${key}=${typeof message[key] === 'string' ? message[key].slice(0, process.env.WEBUI_DEBUG_WIRE ? 400 : 40) : message[key]}`)
         .join(' ') || raw;
+      if (process.env.WEBUI_DEBUG_WIRE && message.payload) summary += ` payload=${JSON.stringify(message.payload).slice(0, 120)}`;
     } catch (_error) { /* non-JSON frame: keep the truncated text */ }
   }
   const entry = `${String(Date.now() - wireStart).padStart(6)}ms ${direction} ${summary}`;

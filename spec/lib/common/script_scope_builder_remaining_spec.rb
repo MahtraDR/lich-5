@@ -520,6 +520,25 @@ RSpec.describe 'remaining Builder setup families' do
     skip 'explicit browser run only' unless ENV['NATIVE_BROWSER'] == '1'
 
     form = original('bigshot', corrected: true)
+    # DEBUG (bigshot flake): log what bigshot reads for the watched fields.
+    queue_owner = gtk
+    watched = /\A(wander_wait|resting_room_id|attack_drop|save_profile_name)\z/
+    stamp = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3) }
+    read = ->(obj) { obj.respond_to?(:buffer) ? obj.buffer.text : obj.text rescue "error #{$!.class}" }
+    puts "DEBUGLOG cids #{%w[wander_wait resting_room_id attack_drop save_profile_name].to_h { |n| [n, cid(form[n])] }.inspect}"
+    form.singleton_class.prepend(Module.new do
+      define_method(:on_update) do |obj|
+        name = obj.builder_name.to_s
+        if name.match?(watched)
+          puts "DEBUGLOG #{stamp.call} on_update #{name} sync read=#{read.call(obj).inspect} thread=#{Thread.current.object_id}"
+          result = super(obj)
+          queue_owner.queue { puts "DEBUGLOG #{stamp.call} after-queue #{name} read=#{read.call(obj).inspect} setting=#{@settings[name.to_sym].inspect}" }
+          result
+        else
+          super(obj)
+        end
+      end
+    end)
     controls = form.objects.filter_map do |widget|
       next unless widget.respond_to?(:builder_name) && widget.instance_variable_get(:@handle)
       [widget.builder_name, cid(widget)]
@@ -527,6 +546,7 @@ RSpec.describe 'remaining Builder setup families' do
     WebUIBrowser.check(service: service, page: @page, scenario: 'shim-bigshot-corrected', controls: controls)
     drain
     expect(@runner.join(2)).to equal(@runner)
+    puts "DEBUGLOG final op wander_wait=#{(@variables.op || {})['wander_wait'].inspect}"
     expect(@variables.op).to include('resting_room_id' => '1234', 'wander_wait' => '0.7', 'hunting_stance' => 'Guarded', 'notes' => "Acceptance notes\nsecond line")
     expect(@variables.op['boons_ignore']).to include('crit_death_immune')
     expect(@variables.op['boons_flee']).not_to include('crit_death_immune')
