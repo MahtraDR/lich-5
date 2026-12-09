@@ -18,7 +18,7 @@ for round in $(seq 1 "$rounds"); do
   else
     failures=$((failures + 1))
     echo "::group::FAIL round $round"
-    grep -E 'Failure/Error|^\s+[-+]"wander_wait|DEBUGLOG' "$log.out" | head -40
+    grep -E 'Failure/Error|^\s+[-+]"wander_wait|DEBUGLOG' "$log.out" | head -80
     grep -A25 -E '^ +Error: ' "$log.out" | head -60
     echo "---- wire log ----"
     cat "$log.wire" 2>/dev/null || echo "(no wire log)"

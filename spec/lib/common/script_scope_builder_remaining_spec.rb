@@ -543,7 +543,11 @@ RSpec.describe 'remaining Builder setup families' do
       next unless widget.respond_to?(:builder_name) && widget.instance_variable_get(:@handle)
       [widget.builder_name, cid(widget)]
     end.to_h
-    WebUIBrowser.check(service: service, page: @page, scenario: 'shim-bigshot-corrected', controls: controls)
+    begin
+      WebUIBrowser.check(service: service, page: @page, scenario: 'shim-bigshot-corrected', controls: controls)
+    ensure
+      @diagnostics.each { |line| puts "DEBUGLOG diag #{line}" }
+    end
     drain
     expect(@runner.join(2)).to equal(@runner)
     puts "DEBUGLOG final op wander_wait=#{(@variables.op || {})['wander_wait'].inspect}"
