@@ -74,6 +74,7 @@ module Lich
           end
 
           log(:error, "WebUI refresh failed owner=#{owner_label(owner)} error=#{error.class}")
+          $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} refresh failed #{error.class}: #{error.message} " + Array(error.backtrace).first(8).join(' | ')
           # A render block's exit stops its owner, never Lich (B3).
           @owner_exit.call(owner) if error.is_a?(SystemExit)
         end)
@@ -132,6 +133,7 @@ module Lich
       rescue Protocol::Refusal => error
         log(:warning, "WebUI event refusal=#{error.reason}")
         stale = error.reason == :stale_generation
+        $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} refusal #{error.reason} event=#{message[:event]} sent_gen=#{message[:generation]} named_gen=#{error.generation.inspect}"
         connection.send_text(
           Protocol.refusal(reason: error.reason, message: 'Message refused', page: message[:page], cid: message[:cid],
                            event: message[:event], request: message[:request], generation: (error.generation if stale))
