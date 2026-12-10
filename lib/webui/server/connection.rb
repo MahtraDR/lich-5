@@ -123,6 +123,7 @@ module Lich
             else
               @queue << bytes
               @queued_bytes += bytes.bytesize
+              $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} queue add bytes=#{bytes.bytesize} render=#{!key.nil?} depth=#{@queue.size} queued=#{@queued_bytes}"
               @superseding[key] = bytes if key
               @queue_ready.signal
               false
@@ -173,7 +174,11 @@ module Lich
             end
             break unless bytes
 
+            started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+            size = bytes.bytesize
+            $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} write start bytes=#{size}"
             written = write(bytes)
+            $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} write done bytes=#{size} ok=#{written} took=#{(Process.clock_gettime(Process::CLOCK_MONOTONIC) - started).round(3)}"
             bytes.clear
             break unless written
           end

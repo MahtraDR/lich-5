@@ -42,6 +42,7 @@ module Lich
       # @api private
       def send_render(connection, attachment)
         snapshot = @viewers.snapshot(attachment, for_delivery: true)
+        $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} send_render gen=#{snapshot.render.generation} caller=#{caller_locations(1, 1).first.label}"
         render = snapshot.render
         bindings = render.bindings.keys.group_by(&:first).transform_values do |pairs|
           pairs.map(&:last).map(&:to_s)
