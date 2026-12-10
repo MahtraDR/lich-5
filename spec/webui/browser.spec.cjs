@@ -23,6 +23,10 @@ function record(direction, data) {
         .filter(key => message[key] !== undefined)
         .map(key => `${key}=${typeof message[key] === 'string' ? message[key].slice(0, 40) : message[key]}`)
         .join(' ') || raw;
+      // DEBUG (go2 layer 6): what each event carried.
+      if (process.env.WEBUI_DEBUG_WIRE && (message.payload || message.submission)) {
+        summary += ` payload=${JSON.stringify(message.payload || {}).slice(0, 80)} submission=${JSON.stringify(message.submission || null).slice(0, 300)}`;
+      }
     } catch (_error) { /* non-JSON frame: keep the truncated text */ }
   }
   const entry = `${String(Date.now() - wireStart).padStart(6)}ms ${direction} ${summary}`;
@@ -32,10 +36,13 @@ function record(direction, data) {
     interactions.push(entry);
     if (interactions.length > 100) interactions.shift();
   }
-  if (wire.length > 200) wire.shift();
+  if (wire.length > (process.env.WEBUI_DEBUG_WIRE ? 5000 : 200)) wire.shift();
 }
 
 test.afterEach(async ({ page }, testInfo) => {
+  // DEBUG (go2 layer 6): keep the whole wire even when Playwright passes; the
+  // failing assertion is Ruby's, after Playwright exits.
+  if (process.env.WEBUI_DEBUG_WIRE) require('fs').writeFileSync(process.env.WEBUI_DEBUG_WIRE, wire.join('\n'));
   await selected?.afterEach?.({ page, testInfo, interactions });
   if (testInfo.status === testInfo.expectedStatus) return;
   const body = wire.join('\n');
