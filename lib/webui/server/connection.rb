@@ -150,6 +150,7 @@ module Lich
           index = @queue.index { |queued| queued.equal?(previous) }
           return unless index
 
+          $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} superseded a queued render"
           @queue.delete_at(index)
           @queued_bytes -= previous.bytesize
           previous.clear
