@@ -1,11 +1,12 @@
 # DEBUG ONLY (not for merge): repeat the flaky corrected-bigshot Chrome spec
-# with full websocket wire logs to find why the socket closes after the Save click.
-name: Debug webui socket probe
+# with full websocket wire logs to check the delivery stack: strict scenario, no test retries.
+name: Debug webui delivery stress
 
 on:
   push:
     branches:
-      - debug/webui-socket-probe
+      - debug/webui-delivery-stress
+  pull_request:
 
 permissions:
   contents: read
