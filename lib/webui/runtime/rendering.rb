@@ -23,7 +23,9 @@ module Lich
             next unless connection&.alive?
 
             @viewers.deliver(attachment, render)
+            $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} refresh delivered gen=#{render.generation} thread=#{Thread.current.object_id}"
             send_render(connection, attachment)
+            $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} refresh sent gen=#{render.generation} thread=#{Thread.current.object_id}"
           end
         end
         render.generation

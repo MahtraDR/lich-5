@@ -5,7 +5,7 @@ name: Debug webui delivery stress
 on:
   push:
     branches:
-      - debug/webui-delivery-stress
+      - debug/webui-delivery-stress2
   pull_request:
 
 permissions:

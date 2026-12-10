@@ -19,7 +19,7 @@ for round in $(seq 1 "$rounds"); do
     failures=$((failures + 1))
     echo "::group::FAIL round $round"
     grep -E 'Failure/Error|^ *> [0-9]+ [|]' "$log.out" | head -10
-    grep -E 'connection retired|refusal=' "$log.out" | sort | uniq -c | head -20
+    grep -E 'DEBUGLOG [0-9.]+ (refresh|refusal|superseded)|DEBUGLOG diag (error|warning)|connection retired' "$log.out" | grep -v 'refusal=stale' | tail -120
     grep -A25 -E '^ +Error: ' "$log.out" | head -60
     echo "---- wire log ----"
     cat "$log.wire" 2>/dev/null || echo "(no wire log)"
