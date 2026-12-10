@@ -328,9 +328,28 @@ async function runShimEwaggle({ page, expect }) {
     await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height - 20, { steps: 5 });
     await page.mouse.up();
     await expect(destination.locator('tbody tr')).toHaveCount(2);
+    // DEBUG (ewaggle bisect): record pointer/drag events and page replacements on one clock.
+    await page.evaluate(() => {
+      const log = window.__dragLog = [];
+      const t0 = Date.now();
+      const describe = target => target === document ? 'document' : target === window ? 'window' :
+        `${target.tagName}${target.dataset?.cid ? '#' + target.dataset.cid.split('/').pop() : ''}${target.dataset?.rowKey ? '[row]' : ''}${target.isConnected === false ? '(detached)' : ''}`;
+      for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'mouseup', 'dragstart', 'dragend', 'drop', 'click'])
+        document.addEventListener(type, event => log.push(`${Date.now() - t0}ms ${type} ${describe(event.target)} trusted=${event.isTrusted} prevented=${event.defaultPrevented}`), true);
+      let overs = 0;
+      document.addEventListener('dragover', () => { if (overs++ % 10 === 0) log.push(`${Date.now() - t0}ms dragover#${overs}`); }, true);
+      new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(node => {
+        if (node.classList?.contains('webui-page')) log.push(`${Date.now() - t0}ms page replaced inert=${node.inert}`);
+      }))).observe(document.getElementById('pages'), { childList: true, subtree: false });
+    });
     const barrier = destination.locator('tbody tr').filter({ hasText: 'Spirit Barrier' });
     await barrier.dragTo(destination);
-    await expect(destination.locator('tbody tr')).toHaveCount(3);
+    try {
+      await expect(destination.locator('tbody tr')).toHaveCount(3);
+    } catch (error) {
+      const log = await page.evaluate(() => window.__dragLog);
+      throw new Error(`${error.message}\nDRAGLOG ${JSON.stringify(log)}`);
+    }
     await destination.locator('tbody tr').filter({ hasText: 'Spirit Barrier' }).first().dblclick();
     await expect(destination.locator('tbody tr')).toHaveCount(2);
     await tables.nth(1).locator('tbody tr').filter({ hasText: 'Spirit Barrier' }).dblclick();
