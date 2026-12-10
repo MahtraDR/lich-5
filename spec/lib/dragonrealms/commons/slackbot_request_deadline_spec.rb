@@ -242,10 +242,14 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
       stub_target_lookup('slack.com')
       budget = 3.0
       client_hello = Queue.new
-      # Answers the CONNECT just inside the read share (a third of the
-      # budget), then reads the ClientHello and never answers it.
+      # Answers the CONNECT inside its read share (CONNECT_SHARE_OF_BUDGET of
+      # the budget, split three ways through a proxy), then reads the
+      # ClientHello and never answers it. It answers at 0.6 of the share: at
+      # 0.8 s against a share under 0.9 s, a reply 0.1 s late turned the
+      # expected OpenTimeout into a ReadTimeout on a loaded runner.
+      read_share = budget * described_class::CONNECT_SHARE_OF_BUDGET / 3
       serve_proxy do |conn|
-        sleep((budget / 3) - 0.2)
+        sleep(read_share * 0.6)
         conn.write("HTTP/1.1 200 Connection established\r\n\r\n")
         client_hello << conn.readpartial(65_536)
       end
@@ -289,7 +293,8 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
         expect { call(env_proxied_http('slack.test'), 0.5) }.to raise_error(Timeout::Error)
       end
 
-      expect(monotonic - started).to be < 1.0
+      # Against the 3 s lookup the budget cuts short; 0.5 s of slack was 2x.
+      expect(monotonic - started).to be < 0.5 + 1.0
       expect(IO.select([proxy], nil, nil, 0.2)).to be_nil
     end
 
@@ -302,9 +307,12 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
         expect { call(http, 1.5) }.to raise_error(Net::OpenTimeout)
       end
 
+      # A third of 90% of what the 0.3 s lookup left (0.36 s), not of the whole
+      # budget (0.45 s). The upper bound is the claim; the lower one allows a
+      # runner to stall up to 0.7 s around the lookup (0.3 s allowed 0.2 s).
       expect(http.proxy?).to be true
-      expect(http.open_timeout).to be_between(0.3, 0.41)
-      expect(http.read_timeout).to be_between(0.3, 0.41)
+      expect(http.open_timeout).to be_between(0.15, 0.42)
+      expect(http.read_timeout).to be_between(0.15, 0.42)
     end
 
     it 'gives each connect step an equal share of most of the budget' do
@@ -314,10 +322,11 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
       expect { call(http, 3) }.to raise_error(Net::OpenTimeout)
 
       # A third each of 90% of the budget; the rest is headroom before the
-      # hard cap on the whole connect.
-      expect(http.open_timeout).to be_between(0.85, 0.9)
-      expect(http.read_timeout).to be_between(0.85, 0.9)
-      expect(http.write_timeout).to be_between(0.85, 0.9)
+      # hard cap on the whole connect. The upper bound is the claim; the lower
+      # one allows up to 1 s between the call and the share (0.85 allowed 0.17 s).
+      expect(http.open_timeout).to be_between(0.6, 0.9)
+      expect(http.read_timeout).to be_between(0.6, 0.9)
+      expect(http.write_timeout).to be_between(0.6, 0.9)
     end
 
     # read_timeout bounds each read of the CONNECT reply, not the whole
@@ -331,11 +340,15 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
         sleep
       end
       GC.disable
+      budget = 0.8
       started = monotonic
 
-      expect { call(proxied_http(use_ssl: true), 0.8) }.to raise_error(Net::OpenTimeout)
+      expect { call(proxied_http(use_ssl: true), budget) }.to raise_error(Net::OpenTimeout)
 
-      expect(monotonic - started).to be < 1.1
+      # Without the hard cap the trickle runs about 12.6 s (252 bytes at
+      # 0.05 s), so a second of slack still tells the two apart; 0.3 s did
+      # not leave a loaded runner enough.
+      expect(monotonic - started).to be < budget + 1.0
       expect(peer_closed?(proxied.pop)).to be true
     ensure
       GC.enable
@@ -347,7 +360,9 @@ RSpec.describe Lich::DragonRealms::SlackBot, 'deadline-bounded request' do
 
       expect { call(proxied_http(use_ssl: true), 1.5) }.to raise_error(Net::ReadTimeout)
 
-      expect(monotonic - started).to be < 1.0
+      # ReadTimeout, not the hard cap's OpenTimeout, already shows the read
+      # share (0.45 s) ended it; the bound only has to stay under the budget.
+      expect(monotonic - started).to be < 1.5
       expect(peer_closed?(proxied.pop)).to be true
     end
 
