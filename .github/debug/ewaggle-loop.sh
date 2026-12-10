@@ -16,6 +16,7 @@ for round in $(seq 1 "$rounds"); do
     echo "::group::FAIL round $round"
     grep -E 'Failure/Error|^ *> [0-9]+ [|]|Expected|Received' "$log.out" | head -10
     grep -E '^ +[0-9]+ms (<-|->)' "$log.out" | grep -v scrolled | tail -15
+    grep -oE 'DRAGLOG .*' "$log.out" | head -1 | tr ',' '\n'
     echo "::endgroup::"
   fi
 done
