@@ -1,6 +1,6 @@
 # DEBUG ONLY (not for merge): repeat the flaky corrected-bigshot Chrome spec
 # with full websocket wire logs to check the delivery stack: strict scenario, no test retries.
-name: Debug ewaggle repeat l3
+name: Debug ewaggle repeat l1 bisect
 
 on:
   pull_request:
