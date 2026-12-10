@@ -539,14 +539,15 @@ module Lich
           frame = WebSocket.read_message(connection.socket, deadline: deadline) do |control|
             connection.send_pong(control.payload) if control.ping?
           end
-          break unless frame
+          ($stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} ws-loop EOF"; break) unless frame
 
           last_seen = monotonic_time
           pinged = false
-          break if frame.close?
+          ($stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} ws-loop close-frame"; break) if frame.close?
           dispatch_message(connection, frame.payload) if frame.text?
         end
       rescue WebSocket::ProtocolError => error
+        $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} ws-loop protocol-error #{error.message}"
         log_throttled_refusal(:websocket, "WebUI websocket refusal=#{error.class}")
       end
 

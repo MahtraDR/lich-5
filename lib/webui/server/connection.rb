@@ -110,6 +110,7 @@ module Lich
               false
             end
           end
+          $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} overflow queued=#{@queued_bytes} add=#{bytes.bytesize} items=#{@queue.size}" if overflow
           if overflow.nil? || overflow
             bytes.clear
             abort_connection if overflow
@@ -194,6 +195,7 @@ module Lich
         # @return [nil] after socket shutdown or an already-closed socket
         # @api private
         def abort_connection
+          $stderr.puts "DEBUGLOG #{Process.clock_gettime(Process::CLOCK_MONOTONIC).round(3)} abort alive=#{@alive} queued=#{@queued_bytes} from=#{caller_locations(1, 3).map { |l| "#{File.basename(l.path)}:#{l.lineno}:#{l.label}" }.join(" < ")}" if @alive
           discarded = @queue_mutex.synchronize do
             @alive = false
             @queued_bytes = 0
