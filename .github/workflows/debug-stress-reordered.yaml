@@ -1,11 +1,11 @@
 # DEBUG ONLY (not for merge): repeat the flaky corrected-bigshot Chrome spec
 # with full websocket wire logs to check the delivery stack: strict scenario, no test retries.
-name: Debug webui delivery stress
+name: Debug stress reordered stack
 
 on:
   push:
     branches:
-      - debug/webui-delivery-stress
+      - debug/stress-reordered
   pull_request:
 
 permissions:
