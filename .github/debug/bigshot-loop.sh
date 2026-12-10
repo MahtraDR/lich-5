@@ -19,7 +19,7 @@ for round in $(seq 1 "$rounds"); do
     failures=$((failures + 1))
     echo "::group::FAIL round $round"
     grep -E 'Failure/Error|^ *> [0-9]+ [|]' "$log.out" | head -10
-    grep -E 'DEBUGLOG [0-9.]+ (overflow|abort|ws-loop)' "$log.out" | head -40
+    grep -E 'connection retired|refusal=' "$log.out" | sort | uniq -c | head -20
     grep -A25 -E '^ +Error: ' "$log.out" | head -60
     echo "---- wire log ----"
     cat "$log.wire" 2>/dev/null || echo "(no wire log)"
@@ -28,7 +28,8 @@ for round in $(seq 1 "$rounds"); do
 done
 kill "$load_pid" 2>/dev/null
 pkill -f 'rspec --tag browser' 2>/dev/null
-echo "overflow lines in all rounds: $(cat /tmp/bigshot-r*.out | grep -c "DEBUGLOG [0-9.]* overflow")"
-echo "rounds with an overflow: $(grep -l "DEBUGLOG [0-9.]* overflow" /tmp/bigshot-r*.out | wc -l)"
+echo "retirement warnings in all rounds: $(cat /tmp/bigshot-r*.out | grep -c 'connection retired')"
+echo "rounds with a retirement: $(grep -l 'connection retired' /tmp/bigshot-r*.out | wc -l)"
+echo "stale refusals in all rounds: $(cat /tmp/bigshot-r*.out | grep -c 'refusal=stale_generation')"
 echo "failures: $failures of $rounds"
 exit 0
