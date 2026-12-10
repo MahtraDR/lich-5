@@ -21,8 +21,9 @@ function record(direction, data) {
       const message = JSON.parse(data);
       summary = ['type', 'event', 'cid', 'page', 'generation', 'request', 'reason']
         .filter(key => message[key] !== undefined)
-        .map(key => `${key}=${typeof message[key] === 'string' ? message[key].slice(0, 40) : message[key]}`)
+        .map(key => `${key}=${typeof message[key] === 'string' ? message[key].slice(0, process.env.WEBUI_DEBUG_WIRE ? 400 : 40) : message[key]}`)
         .join(' ') || raw;
+      if (process.env.WEBUI_DEBUG_WIRE && message.payload) summary += ` payload=${JSON.stringify(message.payload).slice(0, 120)}`;
     } catch (_error) { /* non-JSON frame: keep the truncated text */ }
   }
   const entry = `${String(Date.now() - wireStart).padStart(6)}ms ${direction} ${summary}`;
@@ -32,10 +33,13 @@ function record(direction, data) {
     interactions.push(entry);
     if (interactions.length > 100) interactions.shift();
   }
-  if (wire.length > 200) wire.shift();
+  if (wire.length > (process.env.WEBUI_DEBUG_WIRE ? 5000 : 200)) wire.shift();
 }
 
 test.afterEach(async ({ page }, testInfo) => {
+  // DEBUG (bigshot flake): keep the full wire log even when Playwright passes,
+  // because the flaky assertion is checked by Ruby after Playwright exits.
+  if (process.env.WEBUI_DEBUG_WIRE) require('fs').writeFileSync(process.env.WEBUI_DEBUG_WIRE, wire.join('\n'));
   await selected?.afterEach?.({ page, testInfo, interactions });
   if (testInfo.status === testInfo.expectedStatus) return;
   const body = wire.join('\n');
