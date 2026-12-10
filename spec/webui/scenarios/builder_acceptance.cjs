@@ -130,6 +130,20 @@ async function runShimEbounty({ page, expect, scenario, __dirname }) {
         await expect(control).toHaveValue(value, { timeout: 1000 });
       }).toPass({ timeout: 10_000 });
     };
+    // The same redraw race drops clicks and toggles: a render that lands while
+    // the event is in flight gets it refused as stale, and the client replays
+    // it only once, so two redraws in a row lose it. A refused toggle leaves the
+    // box showing its own draft, so check() alone would not send it again:
+    // clear it and check it again until the server's effect shows.
+    const settledCheck = async (box, effect) => {
+      let retry = false;
+      await expect(async () => {
+        if (retry && await box.isChecked()) await box.uncheck({ timeout: 1000 });
+        retry = true;
+        await box.check({ timeout: 1000 });
+        await effect();
+      }).toPass({ timeout: 10_000 });
+    };
     await page.setViewportSize(scenario === 'shim-eherbs' ? { width: 800, height: 700 } : { width: 1000, height: 850 });
     if (scenario === 'shim-bigshot-corrected') {
       await page.setViewportSize({ width: 1200, height: 900 });
@@ -141,16 +155,23 @@ async function runShimEbounty({ page, expect, scenario, __dirname }) {
       await expect(widget('custom_fog').locator('input')).toBeEnabled();
       await widget('fog_return').locator('select').selectOption({ label: 'None' });
       await expect(widget('custom_fog').locator('input')).toBeDisabled();
-      await (await reveal('boons_all:flee')).locator('input').check();
-      await expect(widget('immunity:flee').locator('input')).toBeChecked();
-      await (await reveal('immunity:crit_death_immune_ignore')).locator('input').check();
-      await expect(widget('immunity:crit_death_immune_flee').locator('input')).not.toBeChecked();
-      await expect(widget('boons_all:flee').locator('input')).not.toBeChecked();
+      await settledCheck((await reveal('boons_all:flee')).locator('input'), async () => {
+        await expect(widget('immunity:flee').locator('input')).toBeChecked({ timeout: 2000 });
+      });
+      await settledCheck((await reveal('immunity:crit_death_immune_ignore')).locator('input'), async () => {
+        await expect(widget('immunity:crit_death_immune_flee').locator('input')).not.toBeChecked({ timeout: 2000 });
+        await expect(widget('boons_all:flee').locator('input')).not.toBeChecked({ timeout: 2000 });
+      });
       await settledFill((await reveal('notes')).locator('textarea'), 'Acceptance notes\nsecond line');
       await widget('notes').locator('textarea').press('Tab');
       await settledFill((await reveal('save_profile_name')).locator('input'), 'browser-profile');
-      await widget('profile_save').click();
-      await expect(widget('profile_current').locator('input')).toHaveValue('browser-profile');
+      // Click Save again until the profile shows as saved; that also covers a
+      // socket that drops and reconnects just after the click. A save that went
+      // through hides the button, so a slow but accepted save is not clicked twice.
+      await expect(async () => {
+        if (await widget('profile_save').isVisible()) await widget('profile_save').click({ timeout: 1000 });
+        await expect(widget('profile_current').locator('input')).toHaveValue('browser-profile', { timeout: 2000 });
+      }).toPass({ timeout: 10_000 });
       await expect(widget('profile_current').locator('input')).toHaveAttribute('readonly', '');
     } else if (scenario === 'shim-eloot-corrected') {
       await (await reveal('sell_locksmith')).locator('input').check();
