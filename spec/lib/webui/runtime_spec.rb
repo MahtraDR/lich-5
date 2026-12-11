@@ -10,12 +10,18 @@ WebUIRuntimeSpecConnection = Class.new do
   def initialize(viewer_id)
     @viewer_id = viewer_id
     @sent = []
+    @keys = []
+    @orders = []
     @closed = false
     @mutex = Mutex.new
   end
 
-  def send_text(payload)
-    @mutex.synchronize { @sent << JSON.parse(payload) }
+  def send_text(payload, supersedes: nil, order: nil)
+    @mutex.synchronize do
+      @sent << JSON.parse(payload)
+      @keys << supersedes
+      @orders << order
+    end
     true
   end
 
@@ -24,6 +30,8 @@ WebUIRuntimeSpecConnection = Class.new do
   end
 
   def sent = @mutex.synchronize { @sent.dup }
+  def keys = @mutex.synchronize { @keys.dup }
+  def orders = @mutex.synchronize { @orders.dup }
   def closed? = @mutex.synchronize { @closed }
   def alive? = !closed?
 end
@@ -230,6 +238,33 @@ RSpec.describe Lich::WebUI::Runtime do
                           cid: input['cid'], event: 'change', payload: { value: 123 }, request: 8)).to eq(:refused)
     runtime.refresh(page)
     expect(first_connection.sent.last['input_requests']).to eq(input['cid'] => 7)
+  end
+
+  it 'keys every render by its viewer attachment so a queued older render is superseded, and nothing else' do
+    # A text change keeps the strict generation check, so the stale event below
+    # is refused (and, for an older browser, answered with the page again).
+    page = registry.register(Lich::WebUI::Page.new(owner: owner, id: 'keyed', title: 'Keyed') do
+      text_input(key: 'query', value: '', change_mode: :input, on: { change: proc {} })
+    end)
+    address, frame = attach(first_connection, page)
+    attach(second_connection, page)
+    runtime.refresh(page)
+    input = frame['tree']['children'].first
+    runtime.handle(first_connection, type: 'event', page: address, generation: frame['generation'],
+                                     cid: input['cid'], event: 'change', payload: { value: 'x' }, request: 3)
+
+    first = viewers.fetch(connection_id: 'connection-one', address: address)
+    second = viewers.fetch(connection_id: 'connection-two', address: address)
+    first_connection.sent.zip(first_connection.keys, first_connection.orders).each do |message, key, order|
+      if message['type'] == 'render'
+        expect(key).to equal(first)
+        expect(order).to eq(message['generation'])
+      else
+        expect(key).to be_nil
+      end
+    end
+    expect(first_connection.sent.map { |message| message['type'] }).to include('refusal')
+    expect(second_connection.keys.compact).to all(equal(second))
   end
 
   %i[text_input textarea].each do |kind|
@@ -824,6 +859,172 @@ RSpec.describe Lich::WebUI::Runtime do
     expect(fabricated).to eq(:refused)
     expect(callbacks).to be_empty
     expect(first_connection.sent.map { |message| message['reason'] }).to include('stale_generation', 'component_id')
+  end
+
+  describe 'stale toggles and plain button presses' do
+    let(:seen) { Queue.new }
+    let(:page) do
+      events = seen
+      registry.register(Lich::WebUI::Page.new(owner: owner, id: 'order', title: 'Order') do
+        checkbox(key: 'echo', label: 'Echo', checked: true, on: { change: ->(event) { events << [:echo, event.payload[:value]] } })
+        button(key: 'close', label: 'Close', on: { activate: ->(_event) { events << [:close] } })
+        input = text_input(key: 'name', value: '')
+        button(key: 'save', label: 'Save', submit: [input], on: { activate: ->(_event) { events << [:save] } })
+      end)
+    end
+
+    def drain
+      finished = Queue.new
+      runtime.dispatch(owner: owner) { finished << true }
+      expect(finished.pop(timeout: 2)).to be(true)
+    end
+
+    def taken
+      events = []
+      events << seen.pop until seen.empty?
+      events
+    end
+
+    # Attaches, then advances the page a generation, as a render that crossed
+    # the browser's event in flight does. Returns the address, the generation the
+    # browser still shows, and the components by key.
+    def attach_and_advance
+      address, render = attach(first_connection, page)
+      runtime.refresh(page)
+      echo, close, _name, save = render.fetch('tree').fetch('children')
+      [address, render['generation'], { echo: echo['cid'], close: close['cid'], save: save['cid'] }]
+    end
+
+    def event(address, generation, cid, name, payload, request)
+      runtime.handle(first_connection, type: 'event', page: address, generation: generation, cid: cid,
+                                       event: name, payload: payload, request: request)
+    end
+
+    it 'applies a stale checkbox change to the current page and keeps it ahead of the next action' do
+      address, old, cids = attach_and_advance
+      current = first_connection.sent.last['generation']
+
+      # The go2 case: the change went out against the old tree, Close against the new one.
+      expect(event(address, old, cids[:echo], 'change', { value: false }, 5)).to eq(:queued)
+      expect(event(address, current, cids[:close], 'activate', {}, 6)).to eq(:queued)
+      drain
+
+      expect(taken).to eq([[:echo, false], [:close]])
+      expect(first_connection.sent.map { |message| message['type'] }).not_to include('refusal')
+    end
+
+    it 'applies a stale press of a button that submits nothing' do
+      address, old, cids = attach_and_advance
+      expect(event(address, old, cids[:close], 'activate', {}, 5)).to eq(:queued)
+      drain
+      expect(taken).to eq([[:close]])
+    end
+
+    it 'still refuses a stale press of a button whose submission depends on the tree it was sent against' do
+      address, old, cids = attach_and_advance
+      runtime.handle(first_connection, type: 'event', page: address, generation: old, cid: cids[:save],
+                                       event: 'activate', payload: {}, submission: [''], request: 5)
+      drain
+      expect(taken).to be_empty
+      expect(first_connection.sent.reverse.find { |message| message['type'] == 'refusal' }).to include('reason' => 'stale_generation')
+    end
+
+    it 'still refuses a stale change to a control the current page no longer has' do
+      address, old, = attach_and_advance
+      expect(event(address, old, 'page:order/checkbox:gone', 'change', { value: false }, 5)).to eq(:refused)
+      expect(first_connection.sent.reverse.find { |message| message['type'] == 'refusal' }).to include('reason' => 'stale_generation')
+    end
+
+    it 'still refuses a generation the page has not delivered' do
+      address, _old, cids = attach_and_advance
+      current = first_connection.sent.last['generation']
+      expect(event(address, current + 1, cids[:echo], 'change', { value: false }, 5)).to eq(:refused)
+      drain
+      expect(taken).to be_empty
+    end
+
+    it 'checks a stale change against the current page, so a control disabled since is refused' do
+      address, render = attach(first_connection, page)
+      echo = render.fetch('tree').fetch('children').first
+      page.set(echo['cid'], :disabled, true)
+      drain
+      runtime.refresh(page)
+      expect(event(address, render['generation'], echo['cid'], 'change', { value: false }, 5)).to eq(:refused)
+      drain
+      expect(taken).to be_empty
+    end
+  end
+
+  describe 'stale-generation refusals' do
+    let(:page) do
+      # A text change keeps the strict generation check (a toggle or plain
+      # button press would be applied against the current tree instead).
+      registry.register(Lich::WebUI::Page.new(owner: owner, id: 'stale', title: 'Stale') do
+        text_input(key: 'query', value: '', change_mode: :input, on: { change: proc {} })
+      end)
+    end
+
+    def attach_as(connection, version)
+      address = registry.address_for(page)
+      runtime.handle(connection, type: 'attach', page: address, version: version)
+      [address, connection.sent.last]
+    end
+
+    def refuse_stale(connection, address, render)
+      runtime.handle(connection, type: 'event', page: address, cid: render.dig('tree', 'children', 0, 'cid'),
+                                 event: 'change', generation: render['generation'] - 1, payload: { value: 'x' }, request: 9)
+    end
+
+    it 'names the delivered generation and sends no second copy of the page to a 2.54 browser' do
+      address, = attach_as(first_connection, '2.54.0')
+      runtime.refresh(page)
+      render = first_connection.sent.last
+      before = first_connection.sent.size
+
+      expect(refuse_stale(first_connection, address, render)).to eq(:refused)
+      refusal = { 'type' => 'refusal', 'reason' => 'stale_generation', 'message' => 'Message refused', 'page' => address,
+                  'cid' => render.dig('tree', 'children', 0, 'cid'), 'event' => 'change', 'request' => 9,
+                  'generation' => render['generation'] }
+      expect(first_connection.sent.drop(before)).to eq([refusal])
+    end
+
+    it 'still sends the page after the refusal to a browser older than 2.54' do
+      address, = attach_as(second_connection, '2.53.0')
+      runtime.refresh(page)
+      render = second_connection.sent.last
+      before = second_connection.sent.size
+
+      refuse_stale(second_connection, address, render)
+      refusal, resent = second_connection.sent.drop(before)
+      expect(refusal).to include('type' => 'refusal', 'generation' => render['generation'])
+      expect(resent).to include('type' => 'render', 'generation' => render['generation'])
+    end
+
+    it 'decides per connection, so one old browser does not cost a current one the saving' do
+      current_address, = attach_as(first_connection, '2.54.0')
+      attach_as(second_connection, '2.53.0')
+      runtime.refresh(page)
+
+      refuse_stale(first_connection, current_address, first_connection.sent.last)
+      refuse_stale(second_connection, current_address, second_connection.sent.last)
+      expect(first_connection.sent.last['type']).to eq('refusal')
+      expect(second_connection.sent.last['type']).to eq('render')
+    end
+
+    it 'forgets a browser version when its connection goes away' do
+      attach_as(first_connection, '2.54.0')
+      expect(runtime.instance_variable_get(:@refusal_replays)).to eq('connection-one' => true)
+      runtime.disconnect(first_connection)
+      expect(runtime.instance_variable_get(:@refusal_replays)).to be_empty
+    end
+
+    it 'gives other refusals no generation' do
+      address, render = attach_as(first_connection, '2.54.0')
+      runtime.handle(first_connection, type: 'event', page: address, cid: 'page:stale/button:forged', event: 'activate',
+                                       generation: render['generation'], payload: {})
+      expect(first_connection.sent.last).to include('reason' => 'component_id')
+      expect(first_connection.sent.last).not_to have_key('generation')
+    end
   end
 
   it 'captures a targeted one-shot sensitive submission without bulk disclosure' do

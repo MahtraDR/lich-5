@@ -1000,6 +1000,42 @@ for (const type of ['checkbox', 'toggle']) {
   }
 }
 
+for (const type of ['checkbox', 'toggle']) {
+  test(`a sent ${type} survives a redraw built before the server applied it, then shows the acknowledged state`, t => {
+    const { dom, sent, receive } = fixture(); t.after(() => dom.window.close());
+    receive({ type: 'hello', pages: [{ address: 'echo' }] });
+    // input_requests names the newest change the server applied, as a real render does.
+    const render = (generation, checked, request = 0) => receive({ type: 'render', page: 'echo', generation,
+      input_requests: { choice: request }, bindings: { choice: ['change'], close: ['activate'] }, submissions: { close: ['choice'] },
+      tree: { type: 'page', cid: 'root', props: {}, children: [
+        { type, cid: 'choice', props: { label: 'Echo', checked, ...(type === 'toggle' ? { appearance: 'button' } : {}) } },
+        { type: 'button', cid: 'close', props: { label: 'Close' } }
+      ] } });
+    const control = () => dom.window.document.querySelector(type === 'checkbox' ? 'input' : '.webui-toggle');
+    const checked = () => type === 'checkbox' ? control().checked : control().getAttribute('aria-pressed') === 'true';
+    const close = () => { dom.window.document.querySelector('button[data-cid="close"]').click(); return sent.at(-1); };
+    render(1, true);
+    control().click();
+    const first = sent.at(-1);
+    assert.equal(first.payload.value, false);
+    // go2: an earlier field's callback rendered before this change was applied.
+    render(2, true);
+    assert.equal(checked(), false, 'a render that does not acknowledge the change must not revert it');
+    assert.deepEqual(close().submission, [false], 'Close submits the state the user chose');
+    render(3, false, first.request);
+    assert.equal(checked(), false);
+    // Once acknowledged, the server owns the value again: a later reset wins.
+    render(4, true, first.request);
+    assert.equal(checked(), true, 'an acknowledged change no longer overrides server values');
+    control().click();
+    const second = sent.at(-1);
+    render(5, true, first.request);
+    assert.equal(checked(), false, 'the newest unacknowledged change decides');
+    render(6, true, second.request);
+    assert.equal(checked(), true, 'a callback reset acknowledged with the change wins');
+  });
+}
+
 test('a stale submission retry retains its snapshot without reviving an old displayed combo value', t => {
   const { dom, sent, receive } = fixture(); t.after(() => dom.window.close());
   receive({ type: 'hello', pages: [{ address: 'replay' }] });
@@ -1027,7 +1063,7 @@ test('a stale submission retry retains its snapshot without reviving an old disp
   assert.equal(dom.window.document.querySelector('select').value, 'plate');
 });
 
-test('a stale refusal replays only its identified click once, across unrelated renders', t => {
+test('a stale refusal replays only its identified click, across unrelated renders, up to the replay limit', t => {
   const { dom, sent, receive } = fixture(); t.after(() => dom.window.close());
   receive({ type: 'hello', pages: [{ address: 'actions' }] });
   const render = generation => ({ type: 'render', page: 'actions', generation,
@@ -1046,9 +1082,140 @@ test('a stale refusal replays only its identified click once, across unrelated r
   assert.equal(sent.filter(message => message.event === 'activate').length, 3);
   const retry = sent.at(-1);
   assert.notEqual(retry.request, second.request);
-  receive({ type: 'refusal', reason: 'stale_generation', page: 'actions', cid: 'save', event: 'activate', request: retry.request });
-  receive(render(4));
-  assert.equal(sent.filter(message => message.event === 'activate').length, 3);
+  // Each further refusal replays the click against the next tree, up to five
+  // replays; the refusal after the fifth gives up and tells the user.
+  let latest = retry;
+  for (let generation = 4; generation <= 7; generation += 1) {
+    receive({ type: 'refusal', reason: 'stale_generation', page: 'actions', cid: 'save', event: 'activate', request: latest.request });
+    receive(render(generation));
+    latest = sent.at(-1);
+    assert.equal(latest.generation, generation);
+  }
+  assert.equal(sent.filter(message => message.event === 'activate').length, 7);
+  assert.equal(dom.window.document.querySelectorAll('.notification').length, 0);
+  receive({ type: 'refusal', reason: 'stale_generation', page: 'actions', cid: 'save', event: 'activate', request: latest.request });
+  receive(render(8));
+  assert.equal(sent.filter(message => message.event === 'activate').length, 7);
+  assert.equal(dom.window.document.querySelectorAll('.notification').length, 1);
+});
+
+test('a click survives two renders landing back to back while it is in flight', t => {
+  const { dom, sent, receive } = fixture(); t.after(() => dom.window.close());
+  receive({ type: 'hello', pages: [{ address: 'actions' }] });
+  const render = generation => ({ type: 'render', page: 'actions', generation,
+    bindings: { save: ['activate'] }, submissions: { save: ['name'] },
+    tree: { type: 'page', cid: 'root', props: { title: 'Actions' }, children: [
+      { type: 'text_input', cid: 'name', props: { value: 'browser-profile' } },
+      { type: 'button', cid: 'save', props: { label: 'Save' }, children: [] }
+    ] } });
+  receive(render(19));
+  dom.window.document.querySelector('button').click();
+  const click = sent.at(-1);
+  // Wire order from the failing CI run: render, refusal, the refusal's render,
+  // the replay; then the same again for the replay.
+  receive(render(20));
+  receive({ type: 'refusal', reason: 'stale_generation', page: 'actions', cid: 'save', event: 'activate', request: click.request });
+  receive(render(20));
+  const replay = sent.at(-1);
+  assert.equal(replay.generation, 20);
+  receive(render(21));
+  receive({ type: 'refusal', reason: 'stale_generation', page: 'actions', cid: 'save', event: 'activate', request: replay.request });
+  receive(render(21));
+  const second = sent.at(-1);
+  assert.equal(second.event, 'activate');
+  assert.equal(second.generation, 21);
+  assert.notEqual(second.request, replay.request);
+  assert.deepEqual(second.submission, ['browser-profile']);
+  assert.equal(dom.window.document.querySelectorAll('.notification').length, 0);
+});
+
+function refusalFixture(t) {
+  const result = fixture();
+  t.after(() => result.dom.window.close());
+  result.receive({ type: 'hello', pages: [{ address: 'actions' }] });
+  result.render = generation => result.receive({ type: 'render', page: 'actions', generation,
+    bindings: { save: ['activate'], scroll: ['scrolled'] }, tree: { type: 'page', cid: 'root', props: { title: 'Actions' }, children: [
+      { type: 'scroll', cid: 'scroll', props: {}, children: [] },
+      { type: 'button', cid: 'save', props: { label: 'Save' }, children: [] }
+    ] } });
+  result.refuse = (sentMessage, generation) => result.receive({ type: 'refusal', reason: 'stale_generation', page: 'actions',
+    cid: sentMessage.cid, event: sentMessage.event, request: sentMessage.request, generation });
+  result.activates = () => result.sent.filter(message => message.event === 'activate');
+  return result;
+}
+
+test('a refusal naming the generation already shown replays the click at once, without waiting for a render', t => {
+  const { dom, render, refuse, activates } = refusalFixture(t);
+  render(1);
+  dom.window.document.querySelector('button').click();
+  const click = activates().at(-1);
+  render(2);
+  refuse(click, 2);
+  assert.equal(activates().length, 2);
+  assert.equal(activates().at(-1).generation, 2);
+  assert.notEqual(activates().at(-1).request, click.request);
+  render(2);
+  assert.equal(activates().length, 2, 'a duplicate tree from an older server must not replay it again');
+});
+
+test('a refusal naming a generation not yet shown replays the click when that render arrives', t => {
+  const { dom, render, refuse, activates } = refusalFixture(t);
+  render(1);
+  dom.window.document.querySelector('button').click();
+  const click = activates().at(-1);
+  refuse(click, 2);
+  assert.equal(activates().length, 1);
+  render(2);
+  assert.equal(activates().length, 2);
+  assert.equal(activates().at(-1).generation, 2);
+});
+
+test('a refusal without a generation still waits for the replacement tree, as from an older server', t => {
+  const { dom, render, refuse, activates } = refusalFixture(t);
+  render(1);
+  dom.window.document.querySelector('button').click();
+  const click = activates().at(-1);
+  render(2);
+  refuse(click, undefined);
+  assert.equal(activates().length, 1);
+  render(2);
+  assert.equal(activates().length, 2);
+});
+
+test('a held newer render keeps a refused click waiting until the hold releases it', async t => {
+  const { dom, render, refuse, activates } = refusalFixture(t);
+  render(1);
+  const button = dom.window.document.querySelector('button');
+  button.click();
+  const click = activates().at(-1);
+  // A press on the page holds renders aside; the newer tree waits in deferredRender.
+  button.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true, button: 0 }));
+  render(2);
+  refuse(click, 2);
+  assert.equal(activates().length, 1, 'retrying against the held, older tree would only be refused again');
+  dom.window.document.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true, button: 0 }));
+  await new Promise(resolve => dom.window.setTimeout(resolve, 0));
+  assert.equal(activates().length, 2);
+  assert.equal(activates().at(-1).generation, 2);
+});
+
+test('a stale scroll report is measured again at once when the shown tree is current', async t => {
+  const { dom, sent, render, refuse } = refusalFixture(t);
+  render(1);
+  await new Promise(resolve => dom.window.requestAnimationFrame(resolve));
+  const report = sent.filter(message => message.event === 'scrolled').at(-1);
+  assert.equal(report.generation, 1);
+  render(2);
+  await new Promise(resolve => dom.window.requestAnimationFrame(resolve));
+  const reports = () => sent.filter(message => message.event === 'scrolled');
+  const count = reports().length;
+  assert.equal(count, 1, 'an unchanged measurement is not sent again on the new tree');
+  refuse(report, 3);
+  assert.equal(reports().length, count, 'the tree it names is not shown yet');
+  refuse(report, 2);
+  assert.equal(reports().length, count + 1);
+  assert.equal(reports().at(-1).generation, 2);
+  assert.deepEqual(reports().at(-1).payload, report.payload);
 });
 
 function tabRetryFixture(t) {
@@ -2638,7 +2805,9 @@ for (const changed of ['geometry', 'children', 'source']) {
       assert.deepEqual(drops[1].payload, { source: 'source', x: 5, y: 140, allocations: [{ cid: 'child', y: 100, height: 40 }] });
       receive({ type: 'refusal', reason: 'stale_generation', page: 'drag', cid: 'target', event: 'widget_drop', request: drops[1].request });
       render(3);
-      assert.equal(sent.filter(message => message.event === 'widget_drop').length, 2);
+      const retried = sent.filter(message => message.event === 'widget_drop');
+      assert.equal(retried.length, 3);
+      assert.deepEqual(retried[2].payload, drops[1].payload, 'an unchanged tree retries the same insertion');
     }
   });
 }
