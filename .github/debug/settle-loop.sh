@@ -7,18 +7,7 @@ load_files="spec/lib/common/script_scope_widgets_spec.rb spec/lib/common/script_
 ( while true; do bundle exec rspec --tag browser $load_files > /dev/null 2>&1; done ) &
 load_pid=$!
 examples=(
-  "ewaggle|spec/lib/common/script_scope_builder_spec.rb|preserves ewaggle search"
-  "ecleanse-builder|spec/lib/common/script_scope_builder_spec.rb|runs unchanged ecleanse setup"
-  "ebounty|spec/lib/common/script_scope_builder_spec.rb|validates ebounty original interactions"
-  "eloot-corrected|spec/lib/common/script_scope_builder_spec.rb|runs the corrected eloot candidate"
-  "repository|spec/lib/common/script_scope_builder_remaining_spec.rb|runs original repository GS setup"
-  "go2-gs|spec/lib/common/script_scope_builder_remaining_spec.rb|runs original go2 GS setup"
-  "go2-dr|spec/lib/common/script_scope_builder_remaining_spec.rb|runs original go2 DR setup"
-  "tpick-info|spec/lib/common/script_scope_tpick_setup_spec.rb|opens complete information for live browser"
-  "tpick-settings|spec/lib/common/script_scope_tpick_setup_spec.rb|opens complete settings for live browser"
   "controls|spec/lib/common/script_scope_widgets_spec.rb|submits shim controls"
-  "launcher|spec/lib/common/webui_launcher_presentation_browser_spec.rb|preserves saved layouts"
-  "models|spec/lib/webui/browser_integration_spec.rb|round-trips model selection"
 )
 declare -A fails runs skips
 for round in $(seq 1 "$rounds"); do
@@ -35,8 +24,8 @@ for round in $(seq 1 "$rounds"); do
     else
       fails[$name]=$(( ${fails[$name]:-0} + 1 ))
       echo "::group::FAIL round $round $name"
-      grep -E 'Failure/Error|^ *> [0-9]+ [|]|Expected|Received|examples?, ' "$log.out" | head -12
-      grep -E '^ +[0-9]+ms (<-|->)' "$log.out" | grep -v scrolled | tail -12
+      grep -vE '^ *# /|gems/' "$log.out" | grep -A60 -m1 -E 'Error:|expect\(' | head -70
+      grep -E '^ +[0-9]+ms (<-|->)' "$log.out" | grep -v scrolled | tail -25
       echo "::endgroup::"
     fi
   done
