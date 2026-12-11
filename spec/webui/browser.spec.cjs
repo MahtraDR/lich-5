@@ -101,6 +101,6 @@ test(`WebUI ${scenario || 'missing fixture'}`, async ({ page, context }) => {
   ]));
   expect(new URL(page.url()).searchParams.has('token')).toBe(false);
 
-  await selected.run({ page, context, expect, scenario, wire, __dirname, settle: options => settle(page, options) });
+  await selected.run({ page, context, expect, scenario, wire, __dirname, settle: async () => {} }); // DEBUG: settle() off
   expect(errors).toEqual([]);
 });
