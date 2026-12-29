@@ -1701,6 +1701,106 @@ RSpec.describe Lich::WebUI::Runtime do
     end
   end
 
+  # The shim-models Chrome case (#2609): a cell edit, a selection and a choice
+  # sent against a tree a render replaced in flight, then Read models pressed
+  # against the new tree.
+  describe 'stale table events and choices' do
+    let(:seen) { Queue.new }
+    let(:rows) { %w[a b] }
+    let(:page) do
+      events = seen
+      names = rows
+      registry.register(Lich::WebUI::Page.new(owner: owner, id: 'models', title: 'Models') do
+        table(key: 'models', columns: [{ key: 'name', label: 'Name' }, { key: 'on', label: 'On', editor: { type: 'checkbox' } }],
+              rows: names.map { |name| { key: name, cells: { name: name.upcase, on: false } } }, selection: :multi,
+              on: { selection_change: ->(event) { events << [:select, event.payload[:rows]] },
+                    cursor_change: ->(event) { events << [:cursor, event.payload[:row]] },
+                    cell_edit: ->(event) { events << [:edit, event.payload[:row], event.payload[:value]] },
+                    row_activate: ->(event) { events << [:activate, event.payload[:row]] } })
+        select(key: 'choice', options: [{ value: 'first', label: 'Duplicate' }, { value: 'second', label: 'Duplicate' }], value: 'first',
+               on: { change: ->(event) { events << [:choice, event.payload[:value]] } })
+        button(key: 'read', label: 'Read models', on: { activate: ->(_event) { events << [:read] } })
+      end)
+    end
+
+    def drain
+      finished = Queue.new
+      runtime.dispatch(owner: owner) { finished << true }
+      expect(finished.pop(timeout: 2)).to be(true)
+    end
+
+    def taken
+      events = []
+      events << seen.pop until seen.empty?
+      events
+    end
+
+    def event(address, generation, cid, name, payload, request)
+      runtime.handle(first_connection, type: 'event', page: address, generation: generation, cid: cid,
+                                       event: name, payload: payload, request: request)
+    end
+
+    # Attaches, then advances the page a generation. Returns the address, the
+    # generation the browser still shows and the component IDs by key.
+    def attach_and_advance
+      address, render = attach(first_connection, page)
+      runtime.refresh(page)
+      table, choice, read = render.fetch('tree').fetch('children')
+      [address, render['generation'], { table: table['cid'], choice: choice['cid'], read: read['cid'] }]
+    end
+
+    def refusals = first_connection.sent.select { |message| message['type'] == 'refusal' }
+
+    it 'applies them to the current page and keeps them ahead of the next action' do
+      address, old, cids = attach_and_advance
+      current = first_connection.sent.last['generation']
+
+      expect(event(address, old, cids[:table], 'selection_change', { rows: ['b'] }, 5)).to eq(:queued)
+      expect(event(address, old, cids[:table], 'cursor_change', { row: 'b', column: 'on' }, 6)).to eq(:queued)
+      expect(event(address, old, cids[:table], 'cell_edit', { row: 'b', column: 'on', value: true }, 7)).to eq(:queued)
+      expect(event(address, old, cids[:table], 'row_activate', { row: 'b' }, 8)).to eq(:queued)
+      expect(event(address, old, cids[:choice], 'change', { value: 'second' }, 9)).to eq(:queued)
+      expect(event(address, current, cids[:read], 'activate', {}, 10)).to eq(:queued)
+      drain
+
+      expect(taken).to eq([[:select, ['b']], [:cursor, 'b'], [:edit, 'b', true], [:activate, 'b'], [:choice, 'second'], [:read]])
+      expect(refusals).to be_empty
+    end
+
+    it 'still refuses a stale table event naming a row the current page no longer has' do
+      address, render = attach(first_connection, page)
+      table = render.fetch('tree').fetch('children').first['cid']
+      # The repository script rebuilds its list on every search: the row the
+      # user clicked has a new key in the newer tree.
+      rows.replace(%w[a c])
+      runtime.refresh(page)
+
+      expect(event(address, render['generation'], table, 'selection_change', { rows: ['b'] }, 5)).to eq(:refused)
+      expect(event(address, render['generation'], table, 'row_activate', { row: 'b' }, 6)).to eq(:refused)
+      expect(event(address, render['generation'], table, 'selection_change', { rows: %w[a b] }, 7)).to eq(:refused)
+      drain
+      expect(taken).to be_empty
+      expect(refusals.map { |message| message['reason'] }).to eq(%w[stale_generation] * 3)
+    end
+
+    it 'still refuses a stale choice the current page no longer offers, as the validator would' do
+      address, old, cids = attach_and_advance
+      expect(event(address, old, cids[:choice], 'change', { value: 'third' }, 5)).to eq(:refused)
+      drain
+      expect(taken).to be_empty
+      expect(refusals.last).to include('reason' => 'contract')
+    end
+
+    it 'still refuses a stale table event with a malformed row list' do
+      address, old, cids = attach_and_advance
+      [{ rows: 'b' }, { rows: [1] }, { row: nil }, {}].each_with_index do |payload, index|
+        expect(event(address, old, cids[:table], 'selection_change', payload, 5 + index)).to eq(:refused)
+      end
+      drain
+      expect(taken).to be_empty
+    end
+  end
+
   describe 'stale-generation refusals' do
     let(:page) do
       # A text change keeps the strict generation check (a toggle or plain
@@ -1963,7 +2063,7 @@ RSpec.describe Lich::WebUI::Runtime do
   end
 
   [false, true].each do |stale|
-    it "preserves table selection, cursor and activation ordering#{stale ? ' after a stale-generation retry' : ''}" do
+    it "preserves table selection, cursor and activation ordering#{stale ? ' when a render crossed them in flight' : ''}" do
       # Make automatic refreshes immediate so a selection redraw cannot hide
       # behind scheduler timing, as it did in the local Chrome run for PR #35.
       allow(runtime).to receive(:schedule_render) { |_key, **_options, &render| render.call }
@@ -1989,14 +2089,9 @@ RSpec.describe Lich::WebUI::Runtime do
         cursor_change: { row: 'barrier', column: 'name' },
         row_activate: { row: 'barrier', column: 'name' },
       }
-      if stale
-        runtime.refresh(page)
-        events.each do |event, payload|
-          expect(runtime.handle(first_connection, type: 'event', page: address, cid: table_cid,
-                                                 generation: render['generation'], event: event, payload: payload)).to eq(:refused)
-        end
-        render = first_connection.sent.last
-      end
+      # The events name their row by key, which the newer tree still has, so
+      # they apply to it in order instead of being refused and retried.
+      runtime.refresh(page) if stale
 
       events.each do |event, payload|
         expect(runtime.handle(first_connection, type: 'event', page: address, cid: table_cid,
