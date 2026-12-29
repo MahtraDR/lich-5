@@ -66,7 +66,7 @@ test.afterEach(async ({ page }, testInfo) => {
  *   Quiet window, longest wait for the server's first frame, and overall limit.
  * @returns {Promise<void>} Resolves once quiet; rejects past timeoutMs.
  */
-async function settle(page, { quietMs = 150, replyMs = 2000, timeoutMs = 5000 } = {}) {
+async function settle(page, { quietMs = 150 + Number(process.env.WEBUI_DEBUG_DELAY_MS || 0), replyMs = 2000, timeoutMs = 5000 } = {}) {
   const deadline = Date.now() + timeoutMs;
   const tick = () => new Promise(resolve => setTimeout(resolve, 25));
   // A round trip to the page first gives the frame the action just sent time

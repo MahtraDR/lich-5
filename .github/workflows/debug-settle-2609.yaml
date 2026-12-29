@@ -21,7 +21,7 @@ jobs:
       BUNDLE_WITHOUT: 'gtk:vscode:profanity'
       NATIVE_BROWSER: '1'
       RSPEC_SLOW_EXAMPLE_SECONDS: '60'
-      ROUNDS: '6'
+      ROUNDS: '12'
       DELAY_MODES: '250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
