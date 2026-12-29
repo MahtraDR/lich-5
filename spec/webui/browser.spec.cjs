@@ -98,6 +98,17 @@ test(`WebUI ${scenario || 'missing fixture'}`, async ({ page, context }) => {
     if (response.request().resourceType() === 'document') documents.push(response);
   });
   await selected.prepare?.({ page });
+  // DEBUG ONLY (#2609): deliver every server frame WEBUI_DEBUG_DELAY_MS late, in
+  // order, so renders land after the scenario's next action (a slow network).
+  const delayMs = Number(process.env.WEBUI_DEBUG_DELAY_MS || 0);
+  if (delayMs > 0) {
+    await page.routeWebSocket(/.*/, ws => {
+      const server = ws.connectToServer();
+      server.onMessage(message => { setTimeout(() => ws.send(message), delayMs); });
+      server.onClose(() => { setTimeout(() => ws.close(), delayMs + 50); });
+      ws.onClose(() => server.close());
+    });
+  }
   await page.goto(target);
   await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/\?page=/);
   await expect(page.locator('.webui-page')).toBeVisible();

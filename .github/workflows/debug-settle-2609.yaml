@@ -1,0 +1,64 @@
+# DEBUG ONLY (#2609, not for merge): repeat every former settle() scenario
+# without settle(), with and without late server frames.
+name: Debug settle retire 2609
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: settle-retire repeat ${{ matrix.job }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    env:
+      BUNDLE_WITHOUT: 'gtk:vscode:profanity'
+      NATIVE_BROWSER: '1'
+      RSPEC_SLOW_EXAMPLE_SECONDS: '60'
+      ROUNDS: '6'
+      DELAY_MODES: '0 250'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
+        with:
+          bundler-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.5.0'
+          cache: npm
+          cache-dependency-path: spec/webui/package-lock.json
+      - run: npm ci --prefix spec/webui
+      - name: Install browser system dependencies (reuse the image's Chrome)
+        working-directory: spec/webui
+        run: |
+          npx --no-install playwright install-deps chrome || (sudo apt-get update -q && npx --no-install playwright install-deps chrome)
+          google-chrome --version || npx --no-install playwright install chrome
+      - name: Warm up Chrome
+        working-directory: spec/webui
+        run: |
+          node -e '
+            const { chromium } = require("@playwright/test");
+            (async () => {
+              const browser = await chromium.launch({ channel: "chrome", headless: true });
+              const page = await browser.newPage();
+              await page.setContent("<p>warm</p>");
+              await browser.close();
+            })().catch(error => { console.error(error); process.exit(1); });'
+      - name: Repeat the former settle() scenarios
+        run: bash .github/debug/settle-loop.sh
+      - name: Upload failure logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: settle-fails-${{ matrix.job }}
+          path: /tmp/fails/
+          if-no-files-found: ignore
+          retention-days: 7
