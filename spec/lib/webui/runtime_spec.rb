@@ -1801,6 +1801,101 @@ RSpec.describe Lich::WebUI::Runtime do
     end
   end
 
+  # The shim-models Chrome case (#2609): a render that crossed a selection or
+  # cursor change in flight replaced the browser's local selection with the
+  # server's old one, and nothing repainted the accepted change.
+  describe 'table selection and cursor changes that crossed a render' do
+    let(:refreshes) { [] }
+
+    before do
+      log = refreshes
+      allow(runtime).to receive(:schedule_refresh).and_wrap_original do |original, page|
+        log << page.id
+        original.call(page)
+      end
+    end
+
+    def drain
+      finished = Queue.new
+      runtime.dispatch(owner: owner) { finished << true }
+      expect(finished.pop(timeout: 2)).to be(true)
+    end
+
+    def table_page(id, &on)
+      registry.register(Lich::WebUI::Page.new(owner: owner, id: id, title: id) do
+        table(key: 'rows', columns: [{ key: 'name', label: 'Name' }],
+              rows: [{ key: 'a', cells: { name: 'A' } }, { key: 'b', cells: { name: 'B' } }],
+              selection: :single, selected: ['a'], on: on.call)
+      end)
+    end
+
+    def send_event(page, name, payload, stale:)
+      address, render = attach(first_connection, page)
+      runtime.refresh(page) if stale
+      cid = render.fetch('tree').fetch('children').first['cid']
+      refreshes.clear
+      @shown = first_connection.sent.select { |message| message['type'] == 'render' }.last['generation']
+      expect(runtime.handle(first_connection, type: 'event', page: address, generation: render['generation'],
+                                              cid: cid, event: name, payload: payload, request: 5)).to eq(:queued)
+      drain
+      [cid, viewers.attachments_for(page).first]
+    end
+
+    {
+      'selection' => ['selection_change', { rows: ['b'] }, :selected, ['b']],
+      'cursor'    => ['cursor_change', { row: 'b' }, :cursor, { row: 'b' }]
+    }.each do |label, (name, payload, property, value)|
+      it "repaints a #{label} change sent against a tree a render replaced in flight" do
+        page = table_page("crossed-#{name}") { { name.to_sym => proc {} } }
+        cid, viewer = send_event(page, name, payload, stale: true)
+        expect(refreshes).to eq([page.id])
+        expect(viewers.property(viewer, page.last_render.tree.find(cid), property)).to eq(value)
+        repaint = nil
+        Timeout.timeout(2) do
+          sleep 0.005 until (repaint = first_connection.sent.find { |message| message['type'] == 'render' && message['generation'] > @shown })
+        end
+        expect(repaint.dig('tree', 'children', 0, 'props', property.to_s)).to eq(value.is_a?(Hash) ? value.transform_keys(&:to_s) : value)
+      end
+
+      it "does not repaint a #{label} change sent against the tree the browser shows" do
+        page = table_page("current-#{name}") { { name.to_sym => proc {} } }
+        send_event(page, name, payload, stale: false)
+        expect(refreshes).to be_empty
+      end
+    end
+
+    it 'repaints an accepted guarded selection when a render went out after it was sent' do
+      callback = proc {}
+      callback.define_singleton_method(:prepare_selection) { |context| context.payload }
+      page = table_page('crossed-guarded') { { selection_change: callback } }
+      cid, viewer = send_event(page, 'selection_change', { rows: ['b'] }, stale: true)
+      expect(refreshes).to eq([page.id])
+      expect(viewers.property(viewer, page.last_render.tree.find(cid), :selected)).to eq(['b'])
+    end
+
+    it 'repaints an accepted guarded selection when an earlier callback rendered before it was committed' do
+      callback = proc {}
+      callback.define_singleton_method(:prepare_selection) { |context| context.payload }
+      page = table_page('queued-guarded') { { selection_change: callback } }
+      address, render = attach(first_connection, page)
+      cid = render.fetch('tree').fetch('children').first['cid']
+      # An earlier callback (the models scenario's choice change) is still
+      # running and renders before the selection's job commits it.
+      release = Queue.new
+      runtime.dispatch(owner: owner) do
+        release.pop(timeout: 2)
+        runtime.refresh(page)
+      end
+      refreshes.clear
+      expect(runtime.handle(first_connection, type: 'event', page: address, generation: render['generation'],
+                                              cid: cid, event: 'selection_change', payload: { rows: ['b'] }, request: 5)).to eq(:queued)
+      release << true
+      drain
+      expect(refreshes).to eq([page.id])
+      expect(viewers.property(viewers.attachments_for(page).first, page.last_render.tree.find(cid), :selected)).to eq(['b'])
+    end
+  end
+
   describe 'stale-generation refusals' do
     let(:page) do
       # A text change keeps the strict generation check (a toggle or plain

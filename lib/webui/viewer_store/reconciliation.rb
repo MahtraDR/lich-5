@@ -60,6 +60,19 @@ module Lich
         end
       end
 
+      # Whether this viewer has been delivered a render newer than +generation+,
+      # the one an event was sent against: such a render was built without the
+      # event's change and replaced whatever the browser showed locally.
+      # @param attachment [Attachment] viewer that sent the event
+      # @param generation [Integer] generation the event was sent against
+      # @return [Boolean]
+      def delivered_since?(attachment, generation)
+        @mutex.synchronize do
+          current = attachment.delivered_generation
+          !!current && generation.is_a?(Integer) && current > generation
+        end
+      end
+
       private
 
       # Keeps the identity of every control in this render for the last few
