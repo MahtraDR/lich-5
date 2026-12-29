@@ -13,6 +13,9 @@ const wire = [];
 const interactions = [];
 const wireStart = Date.now();
 function record(direction, data) {
+  if (direction === '->' || direction === '<-') lastFrameAt = Date.now();
+  if (direction === '->') awaitingFrame = true;
+  if (direction === '<-') awaitingFrame = false;
   const raw = String(data).slice(0, 200);
   let summary = raw;
   // Only websocket frames are condensed; console text is kept as written.
@@ -43,6 +46,23 @@ test.afterEach(async ({ page }, testInfo) => {
   await testInfo.attach('webui-wire.log', { body, contentType: 'text/plain' });
   await testInfo.attach('webui-interactions.log', { body: interactions.join('\n'), contentType: 'text/plain' });
 });
+
+// DEBUG ONLY (#2609): main's settle(), widened to wait out WEBUI_DEBUG_DELAY_MS.
+let lastFrameAt = Date.now();
+let awaitingFrame = false;
+async function debugSettle(page) {
+  const quietMs = 150 + Number(process.env.WEBUI_DEBUG_DELAY_MS || 0);
+  const deadline = Date.now() + 5000 + quietMs;
+  const tick = () => new Promise(resolve => setTimeout(resolve, 25));
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  const replyBy = Date.now() + 2000;
+  while (awaitingFrame && Date.now() < replyBy) await tick();
+  while (Date.now() - lastFrameAt < quietMs) {
+    if (Date.now() > deadline) throw new Error('WebUI renders did not settle');
+    await tick();
+  }
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 
 test(`WebUI ${scenario || 'missing fixture'}`, async ({ page, context }) => {
   page.on('websocket', socket => {
@@ -90,6 +110,6 @@ test(`WebUI ${scenario || 'missing fixture'}`, async ({ page, context }) => {
   ]));
   expect(new URL(page.url()).searchParams.has('token')).toBe(false);
 
-  await selected.run({ page, context, expect, scenario, wire, __dirname });
+  await selected.run({ page, context, expect, scenario, wire, __dirname, settle: () => debugSettle(page) });
   expect(errors).toEqual([]);
 });

@@ -1,6 +1,6 @@
 # DEBUG ONLY (#2609, not for merge): repeat every former settle() scenario
 # without settle(), with and without late server frames.
-name: Debug settle retire 2609 v3
+name: Debug settle retire 2609 v4 controls
 
 on:
   pull_request:
@@ -21,8 +21,8 @@ jobs:
       BUNDLE_WITHOUT: 'gtk:vscode:profanity'
       NATIVE_BROWSER: '1'
       RSPEC_SLOW_EXAMPLE_SECONDS: '60'
-      ROUNDS: '6'
-      DELAY_MODES: '0 250'
+      ROUNDS: '24'
+      DELAY_MODES: '250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
