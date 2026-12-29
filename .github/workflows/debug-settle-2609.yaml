@@ -1,6 +1,6 @@
 # DEBUG ONLY (#2609, not for merge): repeat every former settle() scenario
 # without settle(), with and without late server frames.
-name: Debug settle retire 2609
+name: Debug settle retire 2609 v3
 
 on:
   pull_request:
