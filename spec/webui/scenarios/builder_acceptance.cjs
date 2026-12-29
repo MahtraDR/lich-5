@@ -1,6 +1,6 @@
 // Scenario callbacks are inert until the Ruby-owned browser run selects one.
 
-async function runShimRepository({ page, expect, scenario, settle }) {
+async function runShimRepository({ page, expect, scenario }) {
     const ids = JSON.parse(process.env.WEBUI_TEST_CONTROLS);
     const widget = name => page.locator(`[data-cid="${ids[name]}"]`);
     if (scenario === 'shim-repository') {
@@ -50,9 +50,6 @@ async function runShimRepository({ page, expect, scenario, settle }) {
       expect((await lastHeader.boundingBox()).width).toBeCloseTo(resizedWidth, 0);
       await widget('search_entry').fill('travel');
       await expect(table.locator('tbody tr')).toHaveCount(1);
-      // 'Dreaven' already left only alpha.lic, so the count above can be met
-      // before the 'travel' renders land; wait for them before the click.
-      await settle();
       await table.getByText('alpha.lic', { exact: true }).click();
       await expect(widget('comments')).toHaveText('Alpha comments Dreaven' + ' more details.'.repeat(1000));
       const commentsScroll = widget('comments').locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " webui-scroll ")][1]');
