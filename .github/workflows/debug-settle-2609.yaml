@@ -1,6 +1,6 @@
 # DEBUG ONLY (#2609, not for merge): repeat every former settle() scenario
 # without settle(), with and without late server frames.
-name: Debug settle retire 2609
+name: Debug settle main baseline 2609
 
 on:
   pull_request:
@@ -16,13 +16,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        job: [1, 2, 3, 4, 5, 6]
     env:
       BUNDLE_WITHOUT: 'gtk:vscode:profanity'
       NATIVE_BROWSER: '1'
       RSPEC_SLOW_EXAMPLE_SECONDS: '60'
       ROUNDS: '6'
-      DELAY_MODES: '0 250'
+      DELAY_MODES: '250'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
