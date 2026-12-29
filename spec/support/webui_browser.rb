@@ -25,7 +25,7 @@ module WebUIBrowser
       output, status = Open3.capture2e(
         environment, 'node', File.join(root, 'node_modules/@playwright/test/cli.js'), 'test',
         '--config', File.join(root, 'playwright.config.cjs'),
-        '--output', File.join(root, 'test-results', scenario)
+        '--output', File.join(root, 'test-results', "#{scenario}#{ENV.fetch('WEBUI_DEBUG_OUTPUT_SUFFIX', '')}")
       )
       raise "WebUI browser check failed (#{scenario}):\n#{output}" unless status.success?
     end
